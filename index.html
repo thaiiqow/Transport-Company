@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Транспортная империя — Мир</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b1a2b;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#e8eef5;overflow:hidden;touch-action:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.bar{position:fixed;z-index:5;background:rgba(14,24,38,.93);border:1px solid #2a3b52;border-radius:10px}
+#top{top:8px;left:8px;right:8px;display:flex;gap:8px;align-items:center;padding:6px 10px;flex-wrap:wrap;font-size:13px}
+#top .sp{flex:1}
+button{font:inherit;color:inherit;background:#22344c;border:1px solid #38506f;border-radius:7px;padding:5px 9px;cursor:pointer}
+button:hover{background:#2c4466}
+button.on{background:#2e7d5b;border-color:#49b283}
+button:disabled{opacity:.45;cursor:default}
+select,input[type=text]{font:inherit;background:#162538;color:inherit;border:1px solid #38506f;border-radius:7px;padding:5px}
+#tools{top:64px;left:8px;display:flex;flex-direction:column;gap:4px;padding:5px}
+#tools button{width:44px;height:44px;font-size:20px;padding:0}
+#tip{position:fixed;z-index:5;top:64px;left:64px;right:360px;font-size:12px;color:#fff;pointer-events:none;text-shadow:0 1px 3px #000,0 0 6px #000}
+#panel{top:64px;right:8px;width:340px;max-height:calc(100vh - 80px);overflow:auto;padding:10px;font-size:13px}
+#panel.hid{display:none}
+.tabs{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
+.tabs button{flex:1;padding:5px 4px;font-size:12px}
+h3{margin:6px 0;font-size:14px}
+.row{display:flex;justify-content:space-between;gap:8px;margin:3px 0}
+.muted{color:#8da0b8}
+.pb{height:7px;background:#16273b;border-radius:4px;overflow:hidden;margin:3px 0 6px}
+.pb i{display:block;height:100%;background:#49b283}
+.li{padding:5px 6px;border-radius:6px;background:#162538;margin:3px 0;cursor:pointer}
+.li:hover{background:#1f3550}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:middle}
+.btns{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0}
+#toast{position:fixed;z-index:9;top:110px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:4px;align-items:center;pointer-events:none}
+#toast div{background:rgba(20,34,52,.96);border:1px solid #49b283;border-radius:8px;padding:6px 12px;font-size:13px}
+#start{position:fixed;inset:0;z-index:20;background:radial-gradient(circle at 50% 30%,#17406a,#071320);display:flex;align-items:center;justify-content:center;padding:12px;overflow:auto;touch-action:auto}
+#start .card{max-width:480px;width:100%;background:rgba(14,24,38,.95);border:1px solid #2a3b52;border-radius:14px;padding:18px}
+#start h1{margin:0 0 6px;font-size:24px}
+#start label{display:block;margin:10px 0 3px;font-size:12px;color:#8da0b8}
+#start input,#start select{width:100%}
+.kc{display:inline-block;margin:3px 3px 0 0}
+@media (max-width:720px){
+ #tools{top:auto;bottom:8px;left:8px;right:8px;flex-direction:row;overflow-x:auto}
+ #tools button{flex:0 0 44px}
+ #panel{top:auto;bottom:66px;left:8px;right:8px;width:auto;max-height:38vh}
+ #tip{right:8px;top:104px;left:8px}
+ #toast{top:130px}
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top" class="bar" style="display:none"></div>
+<div id="tools" class="bar" style="display:none"></div>
+<div id="tip"></div>
+<div id="panel" class="bar" style="display:none"></div>
+<div id="toast"></div>
+<div id="start"><div class="card" id="startcard"><h1>🌍 Транспортная империя</h1><div class="muted">Загрузка карты мира…</div></div></div>
+
+<script>
+'use strict';
+/* ====================== КОНСТАНТЫ ====================== */
+// Карта: равнопромежуточная проекция, 10 пикселей мира = 1 градус. Долгота −180..180, широта 84..−58.
+const W=3600,H=1420,PG=4,PW=W/PG,PH=H/PG,DAY=3,SAVE='tc_world_save_v1';
+const px=(lon,lat)=>[(lon+180)*10,(84-lat)*10];
+const TYPES={
+ bus:  {n:'Автобус',  ic:'🚌',stop:'Остановка',sic:'🚏',sc:500,  vc:4000, sp:70,  cap:30, fare:.08,up:8,  infra:6, w:1},
+ train:{n:'Поезд',    ic:'🚆',stop:'Вокзал',   sic:'🚉',sc:3000, vc:15000,sp:150, cap:120,fare:.07,up:30, infra:20,w:1.5},
+ air:  {n:'Самолёт',  ic:'✈️',stop:'Аэропорт', sic:'🛫',sc:12000,vc:40000,sp:380, cap:150,fare:.05,up:120,infra:0, w:2},
+ sea:  {n:'Корабль',  ic:'🚢',stop:'Порт',     sic:'⚓',sc:6000, vc:20000,sp:100, cap:200,fare:.06,up:50, infra:0, w:1}
+};
+const CO_COL=['#ff7043','#42a5f5','#66bb6a','#ab47bc','#ffd54f','#26c6da'];
+const KN=['Аврелия','Борея','Кастелия','Дорвин','Эльмар','Фракия','Гранада','Исландер','Мирория','Нордвик','Озерия','Равенна','Силезия','Тарвис','Урбания','Хельвия'];
+const CN=['Альтборг','Белоградье','Верхнедвинск','Горлиц','Дубрава','Жемчужина','Заречье','Ирмень','Каменск','Ладожье','Мирный','Новоград','Озёрск','Прибрежный','Радужный','Тихая Гавань','Устье','Хрустальный','Цветогорье','Чайка','Яблоновка','Алмазный','Бриз','Ветров','Гранитный','Долинск','Журавли','Звёздный','Искра','Кедровый','Лазурный','Маяк','Орлов','Парус','Рубин','Сосновка','Туманный','Утёс','Холмогоры','Янтарный'];
+const MON=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
+const RN=`Afghanistan|Афганистан;Albania|Албания;Algeria|Алжир;Andorra|Андорра;Angola|Ангола;Argentina|Аргентина;Armenia|Армения;Australia|Австралия;Austria|Австрия;Azerbaijan|Азербайджан;Bahamas|Багамы;Bahrain|Бахрейн;Bangladesh|Бангладеш;Barbados|Барбадос;Belarus|Беларусь;Belgium|Бельгия;Belize|Белиз;Benin|Бенин;Bhutan|Бутан;Bolivia|Боливия;Bosnia and Herz.|Босния и Герцеговина;Bosnia and Herzegovina|Босния и Герцеговина;Botswana|Ботсвана;Brazil|Бразилия;Brunei|Бруней;Bulgaria|Болгария;Burkina Faso|Буркина-Фасо;Burundi|Бурунди;Cambodia|Камбоджа;Cameroon|Камерун;Canada|Канада;Cape Verde|Кабо-Верде;Central African Rep.|ЦАР;Chad|Чад;Chile|Чили;China|Китай;Colombia|Колумбия;Comoros|Коморы;Congo|Конго;Costa Rica|Коста-Рика;Croatia|Хорватия;Cuba|Куба;Cyprus|Кипр;Czechia|Чехия;Czech Rep.|Чехия;Dem. Rep. Congo|ДР Конго;Denmark|Дания;Djibouti|Джибути;Dominican Rep.|Доминикана;Ecuador|Эквадор;Egypt|Египет;El Salvador|Сальвадор;Eq. Guinea|Экв. Гвинея;Eritrea|Эритрея;Estonia|Эстония;eSwatini|Эсватини;Ethiopia|Эфиопия;Falkland Is.|Фолклендские о-ва;Fiji|Фиджи;Finland|Финляндия;Fr. S. Antarctic Lands|Фр. Южные территории;France|Франция;Gabon|Габон;Gambia|Гамбия;Georgia|Грузия;Germany|Германия;Ghana|Гана;Greece|Греция;Greenland|Гренландия;Guatemala|Гватемала;Guinea|Гвинея;Guinea-Bissau|Гвинея-Бисау;Guyana|Гайана;Haiti|Гаити;Honduras|Гондурас;Hungary|Венгрия;Iceland|Исландия;India|Индия;Indonesia|Индонезия;Iran|Иран;Iraq|Ирак;Ireland|Ирландия;Israel|Израиль;Italy|Италия;Jamaica|Ямайка;Japan|Япония;Jordan|Иордания;Kazakhstan|Казахстан;Kenya|Кения;Kosovo|Косово;Kuwait|Кувейт;Kyrgyzstan|Киргизия;Laos|Лаос;Latvia|Латвия;Lebanon|Ливан;Lesotho|Лесото;Liberia|Либерия;Libya|Ливия;Lithuania|Литва;Luxembourg|Люксембург;Macedonia|Сев. Македония;North Macedonia|Сев. Македония;Madagascar|Мадагаскар;Malawi|Малави;Malaysia|Малайзия;Mali|Мали;Mauritania|Мавритания;Mexico|Мексика;Moldova|Молдова;Mongolia|Монголия;Montenegro|Черногория;Morocco|Марокко;Mozambique|Мозамбик;Myanmar|Мьянма;N. Cyprus|Сев. Кипр;Namibia|Намибия;Nepal|Непал;Netherlands|Нидерланды;New Caledonia|Новая Каледония;New Zealand|Новая Зеландия;Nicaragua|Никарагуа;Niger|Нигер;Nigeria|Нигерия;North Korea|КНДР;Norway|Норвегия;Oman|Оман;Pakistan|Пакистан;Palestine|Палестина;Panama|Панама;Papua New Guinea|Папуа — Новая Гвинея;Paraguay|Парагвай;Peru|Перу;Philippines|Филиппины;Poland|Польша;Portugal|Португалия;Puerto Rico|Пуэрто-Рико;Qatar|Катар;Romania|Румыния;Russia|Россия;Rwanda|Руанда;S. Sudan|Южный Судан;Saudi Arabia|Саудовская Аравия;Senegal|Сенегал;Serbia|Сербия;Sierra Leone|Сьерра-Леоне;Slovakia|Словакия;Slovenia|Словения;Solomon Is.|Соломоновы о-ва;Somalia|Сомали;Somaliland|Сомалиленд;South Africa|ЮАР;South Korea|Южная Корея;Spain|Испания;Sri Lanka|Шри-Ланка;Sudan|Судан;Suriname|Суринам;Sweden|Швеция;Switzerland|Швейцария;Syria|Сирия;Taiwan|Тайвань;Tajikistan|Таджикистан;Tanzania|Танзания;Thailand|Таиланд;Timor-Leste|Вост. Тимор;Togo|Того;Trinidad and Tobago|Тринидад и Тобаго;Tunisia|Тунис;Turkey|Турция;Turkmenistan|Туркмения;Uganda|Уганда;Ukraine|Украина;United Arab Emirates|ОАЭ;United Kingdom|Великобритания;United States of America|США;Uruguay|Уругвай;Uzbekistan|Узбекистан;Vanuatu|Вануату;Venezuela|Венесуэла;Vietnam|Вьетнам;W. Sahara|Зап. Сахара;Yemen|Йемен;Zambia|Замбия;Zimbabwe|Зимбабве;Côte d'Ivoire|Кот-д'Ивуар;Ivory Coast|Кот-д'Ивуар`.split(';').reduce((o,s)=>{const a=s.split('|');o[a[0]]=a[1];return o},{});
+// Города: название,широта,долгота,население (тыс. чел., агломерация)
+const CD=`Токио,35.68,139.69,37000;Дели,28.61,77.21,32000;Шанхай,31.23,121.47,29000;Дакка,23.81,90.41,22000;Пекин,39.90,116.41,21000;Мумбаи,19.08,72.88,21000;Осака,34.69,135.50,19000;Карачи,24.86,67.00,17000;Чунцин,29.56,106.55,17000;Стамбул,41.01,28.98,16000;Калькутта,22.57,88.36,15000;Манила,14.60,120.98,14000;Гуанчжоу,23.13,113.26,14000;Тяньцзинь,39.34,117.36,14000;Лахор,31.55,74.34,13000;Бангалор,12.97,77.59,13000;Шэньчжэнь,22.54,114.06,12000;Ченнаи,13.08,80.27,11000;Джакарта,-6.21,106.85,11000;Хайдарабад,17.39,78.49,10000;Ухань,30.59,114.31,11000;Бангкок,13.76,100.50,11000;Сеул,37.57,126.98,10000;Хошимин,10.82,106.63,9000;Ханой,21.03,105.85,8000;Куала-Лумпур,3.14,101.69,8000;Тегеран,35.69,51.39,9000;Багдад,33.31,44.37,8000;Эр-Рияд,24.71,46.68,7500;Сингапур,1.35,103.82,6000;Тайбэй,25.03,121.57,7000;Гонконг,22.32,114.17,7500;Янгон,16.87,96.20,5500;Ташкент,41.30,69.24,2900;Алматы,43.24,76.89,2000;Астана,51.17,71.45,1300;Баку,40.41,49.87,2300;Тбилиси,41.72,44.79,1200;Ереван,40.18,44.51,1100;Кабул,34.53,69.17,4500;Катманду,27.72,85.32,1500;Коломбо,6.93,79.86,2000;Улан-Батор,47.89,106.91,1600;Пхеньян,39.04,125.76,3000;Дубай,25.20,55.27,3500;Доха,25.29,51.53,1500;Эль-Кувейт,29.38,47.99,3000;Маскат,23.59,58.41,1500;Тель-Авив,32.09,34.78,4000;Амман,31.95,35.93,4000;Бейрут,33.89,35.50,2400;Дамаск,33.51,36.29,2500;Анкара,39.93,32.86,5000;Новосибирск,55.03,82.92,1600;Владивосток,43.12,131.89,600;Иркутск,52.29,104.30,600;Екатеринбург,56.84,60.65,1500;Якутск,62.03,129.73,330;Хабаровск,48.48,135.08,620;Пномпень,11.56,104.92,2300;Вьентьян,17.97,102.60,800;Бандар-Сери-Бегаван,4.89,114.94,100;Исламабад,33.68,73.05,1200;Дили,-8.56,125.58,280;Сурабая,-7.25,112.75,3000;Бишкек,42.87,74.59,1100;Душанбе,38.56,68.77,900;Ашхабад,37.96,58.33,800;Тхимпху,27.47,89.64,115;Сана,15.37,44.19,3300;Джидда,21.54,39.17,4700;Исфахан,32.65,51.67,2000;Мешхед,36.30,59.60,3300;Читтагонг,22.36,91.78,5000;Пусан,35.18,129.08,3400;Нагоя,35.18,136.91,9000;Саппоро,43.06,141.35,2600;Фукуока,33.59,130.40,2600;Харбин,45.80,126.53,6000;Шэньян,41.80,123.43,7000;Чэнду,30.57,104.07,9000;Сиань,34.34,108.94,8000;Урумчи,43.83,87.62,4000;Лхаса,29.65,91.13,900;Куньмин,25.04,102.71,4000;Нанкин,32.06,118.80,8000;Ахмедабад,23.02,72.57,8000;Пуна,18.52,73.86,7000;Джайпур,26.91,75.79,4000;Медан,3.59,98.67,3000;Макасар,-5.15,119.43,1500;Джаяпура,-2.53,140.72,300;Давао,7.19,125.46,1800;Себу,10.32,123.89,1000;Красноярск,56.01,92.85,1100;Омск,54.99,73.37,1200;Мурманск,68.97,33.08,280;Магадан,59.56,150.80,90;Петропавловск-Камчатский,53.04,158.65,180;Калининград,54.71,20.51,490;Ростов-на-Дону,47.24,39.72,1100;Южно-Сахалинск,46.96,142.74,200;Москва,55.75,37.62,12600;Санкт-Петербург,59.93,30.34,5600;Нижний Новгород,56.33,44.00,1200;Казань,55.79,49.12,1300;Самара,53.20,50.15,1150;Лондон,51.51,-0.13,9500;Париж,48.86,2.35,11000;Мадрид,40.42,-3.70,6700;Барселона,41.39,2.17,5600;Рим,41.90,12.50,4300;Милан,45.46,9.19,3200;Берлин,52.52,13.40,3700;Гамбург,53.55,10.00,1800;Мюнхен,48.14,11.58,1500;Франкфурт,50.11,8.68,2300;Вена,48.21,16.37,1900;Амстердам,52.37,4.90,1100;Брюссель,50.85,4.35,2100;Варшава,52.23,21.01,1800;Киев,50.45,30.52,3000;Минск,53.90,27.57,2000;Прага,50.08,14.44,1300;Будапешт,47.50,19.04,1800;Бухарест,44.43,26.10,1800;София,42.70,23.32,1300;Белград,44.79,20.45,1400;Афины,37.98,23.73,3200;Стокгольм,59.33,18.07,1600;Осло,59.91,10.75,1000;Хельсинки,60.17,24.94,1300;Копенгаген,55.68,12.57,1400;Дублин,53.35,-6.26,1400;Лиссабон,38.72,-9.14,2900;Цюрих,47.38,8.54,1400;Рейкьявик,64.15,-21.94,140;Вильнюс,54.69,25.28,590;Рига,56.95,24.11,630;Таллин,59.44,24.75,440;Загреб,45.81,15.98,800;Братислава,48.15,17.11,430;Любляна,46.06,14.51,290;Сараево,43.86,18.41,420;Скопье,42.00,21.43,500;Тирана,41.33,19.82,520;Кишинёв,47.01,28.86,530;Подгорица,42.44,19.26,180;Люксембург,49.61,6.13,130;Никосия,35.19,33.38,330;Каир,30.04,31.24,21000;Александрия,31.20,29.92,5400;Лагос,6.52,3.38,15000;Киншаса,-4.44,15.27,17000;Луанда,-8.84,13.23,9000;Дар-эс-Салам,-6.79,39.21,8000;Найроби,-1.29,36.82,5000;Аддис-Абеба,9.03,38.74,5500;Йоханнесбург,-26.20,28.05,6000;Кейптаун,-33.92,18.42,4800;Хартум,15.50,32.56,6000;Алжир,36.75,3.06,3000;Касабланка,33.57,-7.59,3800;Тунис,36.81,10.18,2400;Триполи,32.89,13.19,1200;Аккра,5.60,-0.19,4000;Абиджан,5.36,-4.01,5500;Дакар,14.72,-17.47,3300;Бамако,12.64,-8.00,3000;Кампала,0.35,32.58,3700;Лусака,-15.39,28.32,3000;Хараре,-17.83,31.05,1600;Мапуту,-25.97,32.57,1100;Антананариву,-18.88,47.51,3400;Нджамена,12.13,15.06,1600;Ниамей,13.51,2.11,1400;Уагадугу,12.37,-1.52,2800;Конакри,9.64,-13.58,2000;Фритаун,8.48,-13.23,1200;Монровия,6.30,-10.80,1500;Яунде,3.87,11.52,4000;Браззавиль,-4.27,15.28,2400;Либревиль,0.42,9.47,800;Виндхук,-22.56,17.08,430;Габороне,-24.65,25.91,270;Лилонгве,-13.96,33.79,1100;Кигали,-1.95,30.06,1300;Могадишо,2.05,45.32,2600;Джибути,11.59,43.15,600;Асмэра,15.33,38.93,900;Нуакшот,18.08,-15.98,1300;Банги,4.36,18.56,900;Джуба,4.85,31.58,500;Ломе,6.13,1.22,1800;Котону,6.37,2.43,700;Банжул,13.45,-16.58,500;Бужумбура,-3.38,29.36,1000;Лубумбаши,-11.66,27.48,2300;Мехико,19.43,-99.13,22000;Сан-Паулу,-23.55,-46.63,22000;Буэнос-Айрес,-34.60,-58.38,15000;Рио-де-Жанейро,-22.91,-43.17,13500;Нью-Йорк,40.71,-74.01,19000;Лос-Анджелес,34.05,-118.24,13000;Чикаго,41.88,-87.63,9000;Даллас,32.78,-96.80,8000;Хьюстон,29.76,-95.37,7500;Вашингтон,38.91,-77.04,6400;Майами,25.76,-80.19,6200;Атланта,33.75,-84.39,6200;Бостон,42.36,-71.06,4900;Сан-Франциско,37.77,-122.42,4700;Сиэтл,47.61,-122.33,4000;Денвер,39.74,-104.99,3000;Финикс,33.45,-112.07,5000;Лас-Вегас,36.17,-115.14,2300;Анкоридж,61.22,-149.90,400;Гонолулу,21.31,-157.86,1000;Торонто,43.65,-79.38,6300;Монреаль,45.50,-73.57,4300;Ванкувер,49.28,-123.12,2600;Калгари,51.05,-114.07,1500;Оттава,45.42,-75.70,1400;Виннипег,49.90,-97.14,830;Гавана,23.11,-82.37,2100;Богота,4.71,-74.07,11000;Лима,-12.05,-77.04,11000;Сантьяго,-33.45,-70.67,7000;Каракас,10.48,-66.90,3000;Кито,-0.18,-78.47,2800;Ла-Пас,-16.50,-68.15,2000;Монтевидео,-34.90,-56.16,1800;Асунсьон,-25.26,-57.58,3500;Бразилиа,-15.79,-47.88,4800;Манаус,-3.12,-60.02,2300;Форталеза,-3.73,-38.52,4000;Сальвадор,-12.97,-38.51,3900;Гватемала,14.63,-90.51,3000;Панама,8.98,-79.52,2000;Сан-Хосе,9.93,-84.08,1400;Тегусигальпа,14.07,-87.19,1400;Манагуа,12.13,-86.25,1100;Санто-Доминго,18.49,-69.93,3500;Порт-о-Пренс,18.54,-72.34,2900;Кингстон,18.00,-76.79,1200;Парамарибо,5.85,-55.20,250;Джорджтаун,6.80,-58.16,235;Сан-Сальвадор,13.69,-89.19,1100;Кордова,-31.42,-64.18,1500;Росарио,-32.95,-60.64,1300;Медельин,6.24,-75.58,4000;Гвадалахара,20.67,-103.35,5300;Монтеррей,25.69,-100.32,5000;Сидней,-33.87,151.21,5300;Мельбурн,-37.81,144.96,5100;Брисбен,-27.47,153.03,2600;Перт,-31.95,115.86,2200;Аделаида,-34.93,138.60,1400;Дарвин,-12.46,130.84,150;Окленд,-36.85,174.76,1700;Веллингтон,-41.29,174.78,420;Порт-Морсби,-9.44,147.18,400;Сува,-18.14,178.44,180;Нумеа,-22.28,166.46,180;Порт-Вила,-17.73,168.32,50;Хониара,-9.43,159.95,90`;
+
+/* ====================== УТИЛИТЫ ====================== */
+const $=id=>document.getElementById(id);
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const money=n=>(n<0?'−':'')+'$'+Math.round(Math.abs(n)).toLocaleString('ru-RU');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(t){const d=document.createElement('div');d.textContent=t;$('toast').appendChild(d);setTimeout(()=>d.remove(),3200)}
+function uniqueName(list,used){const f=list.filter(n=>!used.includes(n));return f.length?f[Math.floor(Math.random()*f.length)]:'Новый '+Math.floor(Math.random()*999)}
+
+/* ====================== МИР: ЗАГРУЗКА И РАСТЕР ====================== */
+let WORLD=null,BASE=null,PL=null,CITYREC=[],G=null;
+const UI={tool:'select',sel:null,draft:null,tab:'info',hover:null,panelOpen:true};
+let S={},R={},C={};
+function idx(){S={};R={};C={};G.stops.forEach(s=>S[s.id]=s);G.routes.forEach(r=>R[r.id]=r);G.cities.forEach(c=>C[c.id]=c)}
+
+const URLS=['countries-50m.json','https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json','https://unpkg.com/world-atlas@2/countries-50m.json','https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json'];
+async function fetchWorld(){
+ for(const u of URLS){try{const r=await fetch(u);if(r.ok){const j=await r.json();if(j&&j.objects&&j.objects.countries)return j}}catch(e){}}
+ throw new Error('no data')}
+
+function simp(r,eps){
+ let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;for(const p of r){if(p[0]<mnx)mnx=p[0];if(p[0]>mxx)mxx=p[0];if(p[1]<mny)mny=p[1];if(p[1]>mxy)mxy=p[1]}
+ if(mxx-mnx<eps*1.5&&mxy-mny<eps*1.5)return [];
+ const o=[r[0]];let l=r[0];for(let i=1;i<r.length-1;i++){if(Math.hypot(r[i][0]-l[0],r[i][1]-l[1])>=eps){o.push(r[i]);l=r[i]}}
+ o.push(r[r.length-1]);return o}
+
+function parseWorld(t){
+ const tf=t.transform||{scale:[1,1],translate:[0,0]},sc=tf.scale,tr=tf.translate,quant=!!t.transform;
+ const arcs=t.arcs.map(a=>{let x=0,y=0;const o=new Array(a.length);for(let i=0;i<a.length;i++){if(quant){x+=a[i][0];y+=a[i][1]}else{x=a[i][0];y=a[i][1]}o[i]=[x*sc[0]+tr[0],y*sc[1]+tr[1]]}return o});
+ const getArc=i=>i>=0?arcs[i]:arcs[~i].slice().reverse();
+ const mkRing=ids=>{const pts=[];ids.forEach((ai,k)=>{const a=getArc(ai);for(let i=k?1:0;i<a.length;i++)pts.push(a[i])});return pts};
+ const list=[],sc10=document.createElement('canvas').getContext('2d');sc10.font='600 10px system-ui,sans-serif';
+ for(const g of t.objects.countries.geometries){
+  const en=g.properties&&g.properties.name;if(!en||en==='Antarctica')continue;
+  const polys=g.type==='Polygon'?[g.arcs]:g.type==='MultiPolygon'?g.arcs:[];
+  const rings=[];polys.forEach(p=>p.forEach(r=>{const pts=mkRing(r).map(q=>px(q[0],q[1]));if(pts.length>=3)rings.push(pts)}));
+  if(!rings.length)continue;
+  const c={en,rus:RN[en]||en,rings};
+  let mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9,best=null,ba=-1;
+  rings.forEach(r=>{let a=0,cx=0,cy=0,rx0=1e9,ry0=1e9,rx1=-1e9,ry1=-1e9;
+   for(let i=0;i<r.length;i++){const p=r[i];if(p[0]<rx0)rx0=p[0];if(p[0]>rx1)rx1=p[0];if(p[1]<ry0)ry0=p[1];if(p[1]>ry1)ry1=p[1];
+    if(i<r.length-1){const q=r[i+1],cr=p[0]*q[1]-q[0]*p[1];a+=cr;cx+=(p[0]+q[0])*cr;cy+=(p[1]+q[1])*cr}}
+   mnx=Math.min(mnx,rx0);mny=Math.min(mny,ry0);mxx=Math.max(mxx,rx1);mxy=Math.max(mxy,ry1);
+   const A=Math.abs(a)/2;if(A>ba){ba=A;best={x:a?cx/(3*a):(rx0+rx1)/2,y:a?cy/(3*a):(ry0+ry1)/2,bw:rx1-rx0,bh:ry1-ry0,cxm:(rx0+rx1)/2,cym:(ry0+ry1)/2}}});
+  c.bb=[mnx,mny,mxx,mxy];c.area=ba;
+  c.lx=best.x;c.ly=best.y;if(c.lx<best.cxm-best.bw/2||c.lx>best.cxm+best.bw/2){c.lx=best.cxm}
+  const w10=sc10.measureText(c.rus).width/10||4;
+  c.fs=Math.max(2,Math.min(best.bw*.9/w10,best.bh*.55*1.6,90));
+  const mk=eps=>{const p=new Path2D();rings.forEach(r=>{const s=eps?simp(r,eps):r;if(s.length<3)return;p.moveTo(s[0][0],s[0][1]);for(let i=1;i<s.length;i++)p.lineTo(s[i][0],s[i][1]);p.closePath()});return p};
+  c.path=mk(0);c.pathLo=mk(3);
+  list.push(c)}
+ return list}
+
+function rasterize(list){
+ BASE=new Int16Array(W*H).fill(-1);
+ list.forEach((c,i)=>{
+  const rows=new Map();
+  for(const ring of c.rings){const n=ring.length;
+   for(let k=0;k<n;k++){const a=ring[k],b=ring[(k+1)%n];let x1=a[0],y1=a[1],x2=b[0],y2=b[1];if(y1===y2)continue;
+    if(y1>y2){const tx=x1,ty=y1;x1=x2;y1=y2;x2=tx;y2=ty}
+    const r0=Math.max(0,Math.ceil(y1-.5)),r1=Math.min(H-1,Math.ceil(y2-.5)-1);
+    for(let r=r0;r<=r1;r++){const x=x1+(r+.5-y1)*(x2-x1)/(y2-y1);let arr=rows.get(r);if(!arr){arr=[];rows.set(r,arr)}arr.push(x)}}}
+  rows.forEach((arr,r)=>{arr.sort((p,q)=>p-q);for(let k=0;k+1<arr.length;k+=2){const xa=Math.max(0,Math.ceil(arr[k]-.5)),xb=Math.min(W-1,Math.ceil(arr[k+1]-.5)-1);for(let x=xa;x<=xb;x++)BASE[r*W+x]=i}})});
+ PL=new Uint8Array(PW*PH);
+ for(let cy=0;cy<PH;cy++)for(let cx=0;cx<PW;cx++){let n=0;for(let y=0;y<PG;y++){const o=(cy*PG+y)*W+cx*PG;for(let x=0;x<PG;x++)if(BASE[o+x]>=0)n++}PL[cy*PW+cx]=n}}
+
+const baseAt=(x,y)=>{x=Math.floor(x);y=Math.floor(y);return x<0||y<0||x>=W||y>=H?-1:BASE[y*W+x]};
+const isLand=(x,y)=>baseAt(x,y)>=0;
+const isCoast=(x,y)=>isLand(x,y)&&[[5,0],[-5,0],[0,5],[0,-5],[4,4],[-4,-4],[4,-4],[-4,4]].some(o=>!isLand(x+o[0],y+o[1]));
+function ownerAt(x,y){const b=baseAt(x,y);if(b<0)return -1;if(G)for(let i=G.carves.length-1;i>=0;i--){const c=G.carves[i];if(Math.hypot(x-c.x,y-c.y)<c.r)return c.id}return b}
+function nearestLand(x,y,maxR,wantId){
+ if(baseAt(x,y)>=0&&(wantId==null||baseAt(x,y)===wantId))return[x,y];
+ for(let r=1;r<=maxR;r++){let best=null,bd=1e9;
+  for(let a=0;a<360;a+=15){const qx=x+Math.cos(a*Math.PI/180)*r,qy=y+Math.sin(a*Math.PI/180)*r,b=baseAt(qx,qy);if(b>=0&&(wantId==null||b===wantId)){best=[qx,qy];break}}
+  if(best)return best}
+ return null}
+
+function initWorld(topo){
+ WORLD={list:parseWorld(topo)};
+ rasterize(WORLD.list);
+ // города: привязка к стране по растру
+ CITYREC=[];const has={};
+ CD.split(';').forEach(s=>{const a=s.trim().split(',');if(a.length<4)return;
+  const p=px(+a[2],+a[1]),q=nearestLand(p[0],p[1],10);if(!q)return;
+  const id=baseAt(q[0],q[1]);CITYREC.push({name:a[0],x:q[0],y:q[1],base:id,pop:+a[3]*1000});has[id]=1});
+ WORLD.list.forEach((c,i)=>{if(has[i])return;const q=nearestLand(c.lx,c.ly,60,i)||nearestLand(c.lx,c.ly,200,i);if(!q)return;
+  CITYREC.push({name:c.rus,x:q[0],y:q[1],base:i,pop:120000+(i*7919%200)*1000})});
+ WORLD.pop=WORLD.list.map(()=>0);CITYREC.forEach(c=>WORLD.pop[c.base]+=c.pop)}
+
+/* ====================== ПОИСК ПУТИ (суша/море) ====================== */
+const passable=(type,cx,cy)=>{if(cx<0||cy<0||cx>=PW||cy>=PH)return false;const l=PL[cy*PW+cx];return type==='sea'?(PG*PG-l)>=4:l>=6};
+function snapCell(type,x,y){const cx=Math.floor(x/PG),cy=Math.floor(y/PG);
+ for(let r=0;r<=5;r++){let best=-1,bd=1e9;
+  for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+   if(passable(type,cx+dx,cy+dy)){const d=dx*dx+dy*dy;if(d<bd){bd=d;best=(cy+dy)*PW+cx+dx}}}
+  if(best>=0)return best}
+ return -1}
+class Heap{constructor(){this.a=[]}
+ push(f,i){const a=this.a;a.push([f,i]);let k=a.length-1;while(k>0){const p=(k-1)>>1;if(a[p][0]<=a[k][0])break;const t=a[p];a[p]=a[k];a[k]=t;k=p}}
+ pop(){const a=this.a,top=a[0],last=a.pop();if(a.length){a[0]=last;let k=0;for(;;){const l=2*k+1,r=l+1;let m=k;if(l<a.length&&a[l][0]<a[m][0])m=l;if(r<a.length&&a[r][0]<a[m][0])m=r;if(m===k)break;const t=a[m];a[m]=a[k];a[k]=t;k=m}}return top}
+ get size(){return this.a.length}}
+function clearLine(type,a,b){const d=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.max(1,Math.ceil(d/2));
+ for(let i=1;i<n;i++){const t=i/n;if(!passable(type,Math.floor((a[0]+(b[0]-a[0])*t)/PG),Math.floor((a[1]+(b[1]-a[1])*t)/PG)))return false}return true}
+function astar(type,sx,sy,tx,ty){
+ const s=snapCell(type,sx,sy),t=snapCell(type,tx,ty);if(s<0||t<0)return null;
+ const N=PW*PH,g=new Float32Array(N).fill(Infinity),par=new Int32Array(N).fill(-1),cl=new Uint8Array(N);
+ const hx=t%PW,hy=(t/PW)|0,hf=i=>{const dx=Math.abs((i%PW)-hx),dy=Math.abs(((i/PW)|0)-hy);return dx+dy-.586*Math.min(dx,dy)};
+ const h=new Heap();g[s]=0;h.push(hf(s),s);let found=false;
+ while(h.size){const[,i]=h.pop();if(cl[i])continue;cl[i]=1;if(i===t){found=true;break}
+  const cx=i%PW,cy=(i/PW)|0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const nx=cx+dx,ny=cy+dy;if(!passable(type,nx,ny))continue;
+   if(dx&&dy&&(!passable(type,cx+dx,cy)||!passable(type,cx,cy+dy)))continue;
+   const j=ny*PW+nx;if(cl[j])continue;const ng=g[i]+(dx&&dy?1.414:1);if(ng<g[j]){g[j]=ng;par[j]=i;h.push(ng+hf(j),j)}}}
+ if(!found)return null;
+ const cells=[];for(let i=t;i!==-1;i=par[i])cells.push([(i%PW+.5)*PG,(((i/PW)|0)+.5)*PG]);cells.reverse();
+ const pts=[[sx,sy]].concat(cells,[[tx,ty]]);
+ const out=[pts[0]];let i=0;
+ while(i<pts.length-1){let j=i+1;while(j+1<pts.length&&clearLine(type,pts[i],pts[j+1]))j++;out.push(pts[j]);i=j}
+ return out}
+const pathLen=p=>{let l=0;for(let i=1;i<p.length;i++)l+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);return l};
+const lkey=(t,a,b)=>t+':'+Math.min(a,b)+'-'+Math.max(a,b);
+function getLink(type,aId,bId,tmp){
+ const k=lkey(type,aId,bId);if(G.links[k])return G.links[k];if(tmp&&tmp[k])return tmp[k];
+ const lo=S[Math.min(aId,bId)],hi=S[Math.max(aId,bId)];
+ if(dist(lo,hi)<30){toast('Остановки слишком близко');return null}
+ const pts=type==='air'?[[lo.x,lo.y],[hi.x,hi.y]]:astar(type,lo.x,lo.y,hi.x,hi.y);
+ if(!pts){toast(type==='sea'?'Морского пути между портами нет':'Наземного пути нет — между остановками вода или нет проезда');return null}
+ const l={pts,len:pathLen(pts)};if(tmp)tmp[k]=l;return l}
+function legPts(type,from,to){const l=G.links[lkey(type,from,to)];if(!l){const a=S[from],b=S[to];return[[a.x,a.y],[b.x,b.y]]}return from<to?l.pts:l.pts.slice().reverse()}
+
+/* ====================== СОЗДАНИЕ ИГРЫ ====================== */
+function mkCountry(i,w){const hue=(i*137.508)%360;
+ return{id:i,name:w.rus,en:w.en,color:`hsl(${hue.toFixed(0)},36%,64%)`,colorP:`hsl(${hue.toFixed(0)},52%,74%)`,dot:`hsl(${hue.toFixed(0)},70%,40%)`,
+  treasury:30000,tax:.2,player:false,lx:w.lx,ly:w.ly,fs:w.fs}}
+function addCity(x,y,kid,pop,name){const c={id:G.nid++,name,x,y,country:kid,pop,cap:Math.round(pop*1.7),happy:.6,parks:0,ind:0,served:0,near:[]};G.cities.push(c);C[c.id]=c;return c}
+function buildGame(){
+ G={day:0,dayAcc:0,speed:1,paused:false,nid:1,tver:0,cities:[],countries:[],companies:[],stops:[],routes:[],vehicles:[],links:{},carves:[],active:{co:0,k:0},playerK:[]};
+ WORLD.list.forEach((w,i)=>G.countries.push(mkCountry(i,w)));
+ CITYREC.forEach(c=>addCity(c.x,c.y,c.base,c.pop,c.name));
+ idx()}
+const activeCo=()=>G.companies[G.active.co];
+const activeK=()=>G.countries[G.active.k];
+function newCompany(name){const id=G.companies.length;const co={id,name,color:CO_COL[id%CO_COL.length],money:80000,mIn:0,mOut:0,lIn:0,lOut:0};G.companies.push(co);return co}
+function cityRad(c){return Math.min(40,8+Math.sqrt(c.pop/1000)*.5)}
+const cityPx=c=>2+Math.log10(c.pop/1e5+1)*2.2;
+
+/* ====================== ЛОГИКА ====================== */
+function charge(co,amt){if(co.money<amt){toast('Не хватает денег: нужно '+money(amt));return false}co.money-=amt;co.mOut+=amt;return true}
+function buildStop(type,x,y){
+ const T=TYPES[type],co=activeCo();
+ if(!isLand(x,y))return toast('Строить можно только на суше');
+ if(type==='sea'&&!isCoast(x,y))return toast('Порт строится на берегу, у самой воды');
+ if(G.stops.some(s=>s.type===type&&dist(s,{x,y})<8))return toast('Рядом уже есть такая остановка');
+ if(!charge(co,T.sc))return;
+ const o=ownerAt(x,y);if(o>=0)G.countries[o].treasury+=T.sc*.3;
+ let near=null,bd=1e9;G.cities.forEach(c=>{const d=dist(c,{x,y});if(d<cityRad(c)+10&&d<bd){bd=d;near=c}});
+ const s={id:G.nid++,type,x,y,co:co.id,waiting:0,name:T.stop+' '+(near?near.name:'№'+(G.stops.length+1))};
+ G.stops.push(s);S[s.id]=s;UI.sel={kind:'stop',id:s.id};toast(T.sic+' '+s.name+' построен(а)');renderPanel(true)}
+function nearestStop(x,y,rad,coId){let b=null,bd=rad;for(const s of G.stops){if(coId!=null&&s.co!==coId)continue;const d=dist(s,{x,y});if(d<bd){bd=d;b=s}}return b}
+
+function routeSegs(stops){const n=stops.length,out=[];for(let i=0;i<n;i++){if(n===2&&i===1)break;out.push([stops[i],stops[(i+1)%n]])}return out}
+function routeClick(x,y){
+ const s=nearestStop(x,y,18/cam.z,activeCo().id);
+ if(!s)return toast('Нажмите на одну из своих остановок');
+ const d=UI.draft;
+ if(!d){UI.draft={type:s.type,stops:[s.id],veh:1,links:{}};UI.tab='info';renderPanel(true);return}
+ if(s.type!==d.type)return toast('Все остановки маршрута должны быть одного типа');
+ if(s.id===d.stops[d.stops.length-1])return;
+ if(d.stops.includes(s.id))return toast('Эта остановка уже в маршруте');
+ if(!getLink(d.type,d.stops[d.stops.length-1],s.id,d.links))return;
+ d.stops.push(s.id);renderPanel(true)}
+function draftCost(d){const T=TYPES[d.type];let infra=0;
+ for(const[a,b]of routeSegs(d.stops)){const k=lkey(d.type,a,b);if(!G.links[k]){const l=d.links[k];if(l)infra+=l.len*T.infra}}
+ // замыкающий отрезок ещё может быть не вычислен — оценим по прямой
+ if(d.stops.length>2){const k=lkey(d.type,d.stops[d.stops.length-1],d.stops[0]);if(!G.links[k]&&!d.links[k])infra+=dist(S[d.stops[d.stops.length-1]],S[d.stops[0]])*1.2*T.infra}
+ return{infra:Math.round(infra),veh:T.vc*d.veh,total:Math.round(infra)+T.vc*d.veh}}
+function draftVeh(n){UI.draft.veh=clamp(UI.draft.veh+n,1,8);renderPanel(true)}
+function cancelDraft(){UI.draft=null;renderPanel(true)}
+function createRoute(){
+ const d=UI.draft;if(!d||d.stops.length<2)return;
+ for(const[a,b]of routeSegs(d.stops))if(!getLink(d.type,a,b,d.links))return;
+ const T=TYPES[d.type];let infra=0;
+ for(const[a,b]of routeSegs(d.stops)){const k=lkey(d.type,a,b);if(!G.links[k])infra+=d.links[k].len*T.infra}
+ const total=Math.round(infra)+T.vc*d.veh,co=activeCo();
+ if(!charge(co,total))return;
+ for(const k in d.links)if(!G.links[k])G.links[k]=d.links[k];
+ const r={id:G.nid++,type:d.type,co:co.id,stops:d.stops.slice(),name:T.n+' №'+(G.routes.length+1),profit:0,nv:0};
+ G.routes.push(r);R[r.id]=r;for(let i=0;i<d.veh;i++)addVehicle(r);
+ UI.draft=null;UI.sel={kind:'route',id:r.id};toast('Маршрут создан');renderPanel(true)}
+function startLeg(v){const r=R[v.r],n=r.stops.length,nx=(v.cur+1)%n;
+ v.pts=legPts(r.type,r.stops[v.cur],r.stops[nx]);v.pi=1;v.next=nx;v.leg=pathLen(v.pts)}
+function addVehicle(r){
+ const n=r.stops.length,si=r.nv%n;r.nv++;const s=S[r.stops[si]];
+ const v={id:G.nid++,r:r.id,co:r.co,type:r.type,x:s.x,y:s.y,pax:0,cur:si,next:0,leg:0,pts:[],pi:1};
+ loadVeh(v,s);startLeg(v);G.vehicles.push(v)}
+function buyVehicle(rid){const r=R[rid];if(!r)return;if(!charge(G.companies[r.co],TYPES[r.type].vc))return;addVehicle(r);renderPanel(true)}
+function sellRoute(rid){const r=R[rid];if(!r)return;const co=G.companies[r.co];
+ const n=G.vehicles.filter(v=>v.r===rid).length;co.money+=n*TYPES[r.type].vc*.5;co.mIn+=n*TYPES[r.type].vc*.5;
+ G.vehicles=G.vehicles.filter(v=>v.r!==rid);G.routes=G.routes.filter(x=>x.id!==rid);idx();UI.sel=null;toast('Маршрут закрыт, возвращено 50% за транспорт');renderPanel(true)}
+function demolish(sid){if(G.routes.some(r=>r.stops.includes(sid)))return toast('Сначала закройте маршруты через эту остановку');
+ G.stops=G.stops.filter(x=>x.id!==sid);idx();UI.sel=null;renderPanel(true)}
+
+function loadVeh(v,s){const n=Math.min(Math.floor(s.waiting),TYPES[v.type].cap);v.pax=n;s.waiting-=n}
+function arrive(v,r){
+ const s=S[r.stops[v.next]];
+ if(v.pax>0){const inc=v.pax*v.leg*TYPES[v.type].fare,co=G.companies[v.co];co.money+=inc;co.mIn+=inc;r.profit+=inc;v.pax=0}
+ v.cur=v.next;loadVeh(v,s);startLeg(v)}
+function stepVeh(v,dt){
+ const r=R[v.r];if(!r)return;let mv=TYPES[v.type].sp*dt;
+ while(mv>0){const p=v.pts[v.pi];if(!p){arrive(v,r);return}
+  const dx=p[0]-v.x,dy=p[1]-v.y,d=Math.hypot(dx,dy);
+  if(d<=mv){v.x=p[0];v.y=p[1];mv-=d;v.pi++;if(v.pi>=v.pts.length){arrive(v,r);return}}
+  else{v.x+=dx/d*mv;v.y+=dy/d*mv;mv=0}}}
+
+function countryIncome(k){let s=0;for(const c of G.cities)if(c.country===k.id)s+=c.pop*k.tax*.00015*(.5+c.happy)+c.ind*50;return s}
+function dayTick(){
+ G.day++;
+ G.vehicles.forEach(v=>{const u=TYPES[v.type].up,co=G.companies[v.co];co.money-=u;co.mOut+=u;const r=R[v.r];if(r)r.profit-=u});
+ const rc={};G.routes.forEach(r=>r.stops.forEach(id=>rc[id]=1));
+ G.cities.forEach(c=>c.near=[]);
+ G.stops.forEach(s=>{G.cities.forEach(c=>{if(Math.abs(c.x-s.x)<60&&dist(c,s)<=cityRad(c)+10)c.near.push(s)})});
+ const inc=new Float64Array(G.countries.length);
+ G.cities.forEach(c=>{const k=G.countries[c.country];
+  const conn=c.near.filter(s=>rc[s.id]);c.served=conn.length;
+  const tw=conn.reduce((a,s)=>a+TYPES[s.type].w,0),supply=c.pop/60000*(.5+c.happy);
+  conn.forEach(s=>{s.waiting=Math.min(400,s.waiting+supply*TYPES[s.type].w/tw)});
+  c.happy=clamp(.55+c.parks*.04+Math.min(c.served,4)*.03-c.ind*.02-(k.tax-.2)*1.2,0,1);
+  c.pop=Math.max(500,c.pop*(1+.004*(c.happy*1.5-.5)*(1-c.pop/c.cap)));
+  inc[k.id]+=c.pop*k.tax*.00015*(.5+c.happy)+c.ind*50});
+ G.stops.forEach(s=>{if(rc[s.id]&&!G.cities.some(c=>c.near.includes(s)))s.waiting=Math.min(60,s.waiting+1)});
+ G.countries.forEach(k=>{k.treasury+=inc[k.id]});
+ if(G.day%30===0)monthTick()}
+function monthTick(){
+ G.companies.forEach(c=>{c.lIn=c.mIn;c.lOut=c.mOut;c.mIn=0;c.mOut=0});
+ const byK={};G.cities.forEach(c=>(byK[c.country]=byK[c.country]||[]).push(c));
+ G.countries.forEach(k=>{if(k.player)return;const cs=byK[k.id];if(!cs)return;k.tax=.2;
+  if(k.treasury>20000){const c=cs[Math.floor(Math.random()*cs.length)];
+   if(Math.random()<.6&&c.pop>c.cap*.7){k.treasury-=8000;c.cap+=Math.max(2000,c.cap*.15)}else if(c.parks<5){k.treasury-=5000;c.parks++}}
+  if(k.treasury>60000&&Math.random()<.15)aiExpand(k,cs)});
+ saveGame(true)}
+function aiExpand(k,cs){
+ for(let t=0;t<30;t++){const b=cs[Math.floor(Math.random()*cs.length)],a=Math.random()*6.283,d=30+Math.random()*50,x=b.x+Math.cos(a)*d,y=b.y+Math.sin(a)*d;
+  if(ownerAt(x,y)!==k.id)continue;if(G.cities.some(c=>dist(c,{x,y})<20))continue;
+  k.treasury-=15000;const c=addCity(x,y,k.id,30000,uniqueName(CN,G.cities.map(c=>c.name)));toast('🏙 '+k.name+' основала город '+c.name);return}}
+
+function foundCity(x,y){
+ const k=activeK();if(!k||!k.player)return toast('Выберите страну, которой вы управляете');
+ if(!isLand(x,y))return toast('Города строят только на суше');
+ if(ownerAt(x,y)!==k.id)return toast('Строить города можно только на территории вашей страны ('+k.name+')');
+ if(G.cities.some(c=>dist(c,{x,y})<20))return toast('Слишком близко к другому городу');
+ if(k.treasury<15000)return toast('Нужно 15 000 в казне страны');
+ k.treasury-=15000;const c=addCity(x,y,k.id,30000,uniqueName(CN,G.cities.map(c=>c.name)));
+ toast('🏙 Основан город '+c.name);UI.sel={kind:'city',id:c.id};renderPanel(true);buildTop()}
+function foundCountry(x,y){
+ const k=activeK();if(!k||!k.player)return toast('Выберите страну, которой вы управляете');
+ if(!isLand(x,y))return toast('Страну можно основать только на суше');
+ const r=45;
+ if(G.cities.some(c=>dist(c,{x,y})<r+8))return toast('Слишком близко к городам — нужна свободная территория радиусом 45');
+ if(k.treasury<40000)return toast('Нужно 40 000 в казне страны');
+ const hosts=new Set();for(let a=-r;a<=r;a+=6)for(let b=-r;b<=r;b+=6)if(a*a+b*b<r*r){const id=baseAt(x+a,y+b);if(id>=0)hosts.add(id)}
+ k.treasury-=40000;
+ const id=G.countries.length,hue=(id*137.508)%360,nm=uniqueName(KN,G.countries.map(c=>c.name));
+ const nk={id,name:nm,en:nm,color:`hsl(${hue.toFixed(0)},40%,66%)`,colorP:`hsl(${hue.toFixed(0)},56%,76%)`,dot:`hsl(${hue.toFixed(0)},70%,40%)`,treasury:10000,tax:.2,player:true,lx:x,ly:y,fs:10,custom:true};
+ G.countries.push(nk);G.carves.push({id,x,y,r,hosts:[...hosts]});G.playerK.push(id);G.active.k=id;G.tver++;
+ const c=addCity(x,y,id,20000,uniqueName(CN,G.cities.map(c=>c.name)));
+ toast('🏴 Основана страна '+nm+'!');UI.sel={kind:'city',id:c.id};renderPanel(true);buildTop()}
+
+function invest(cid,kind){
+ const c=C[cid],k=G.countries[c.country];if(!k.player)return;
+ const cost={house:8000,park:5000,ind:12000}[kind];
+ if(k.treasury<cost)return toast('В казне не хватает средств');
+ if(kind==='park'&&c.parks>=5)return toast('Максимум парков');
+ if(kind==='ind'&&c.ind>=5)return toast('Максимум предприятий');
+ k.treasury-=cost;
+ if(kind==='house')c.cap+=Math.max(2000,c.cap*.15);else if(kind==='park')c.parks++;else c.ind++;
+ renderPanel(true)}
+function setTax(v){activeK().tax=v/100;const e=$('taxv');if(e)e.textContent=v+'%'}
+function setActiveK(id){G.active.k=id;renderPanel(true);buildTop()}
+function setActiveCo(id){G.active.co=+id;renderPanel(true);buildTop()}
+function createCompany(){
+ if(G.companies.length>=6)return toast('Максимум 6 компаний');
+ const nm=prompt('Название новой компании (вложите 30 000 из текущей компании):','Компания '+(G.companies.length+1));if(!nm)return;
+ if(!charge(activeCo(),30000))return;
+ const co=newCompany(nm.slice(0,24));co.money=30000;G.active.co=co.id;buildTop();renderPanel(true)}
+
+/* ====================== СОХРАНЕНИЕ ====================== */
+function saveGame(silent){try{localStorage.setItem(SAVE,JSON.stringify(G));if(!silent)toast('💾 Сохранено')}catch(e){toast('Не удалось сохранить')}}
+function loadGame(){try{const s=localStorage.getItem(SAVE);if(!s)return false;G=JSON.parse(s);idx();return true}catch(e){return false}}
+
+/* ====================== КАМЕРА / ВВОД ====================== */
+const cv=$('c'),ctx=cv.getContext('2d'),TCV=document.createElement('canvas'),tctx=TCV.getContext('2d');let dpr=1,terrKey='';
+const cam={x:0,y:0,z:.3};
+function resize(){dpr=window.devicePixelRatio||1;cv.width=TCV.width=Math.round(innerWidth*dpr);cv.height=TCV.height=Math.round(innerHeight*dpr);terrKey=''}
+addEventListener('resize',()=>{resize();clampCam()});
+const minZ=()=>Math.min(innerWidth/W,innerHeight/H)*.95;
+function clampCam(){cam.z=clamp(cam.z,minZ(),8);const vw=innerWidth/cam.z,vh=innerHeight/cam.z;
+ cam.x=clamp(cam.x,-vw*.3,W-vw*.7);cam.y=clamp(cam.y,-vh*.3,H-vh*.7)}
+const toWorld=(x,y)=>({x:x/cam.z+cam.x,y:y/cam.z+cam.y});
+function zoomAt(x,y,f){const w=toWorld(x,y);cam.z=clamp(cam.z*f,minZ(),8);cam.x=w.x-x/cam.z;cam.y=w.y-y/cam.z;clampCam()}
+function centerOn(x,y){cam.x=x-innerWidth/cam.z/2;cam.y=y-innerHeight/cam.z/2;clampCam()}
+function fitWorld(){cam.z=minZ();cam.x=W/2-innerWidth/cam.z/2;cam.y=H/2-innerHeight/cam.z/2;clampCam()}
+
+const ptrs=new Map();let gesture=false,pinchD=0;
+const pdist=()=>{const a=[...ptrs.values()];return Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)};
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false});
+ if(ptrs.size===2){gesture=true;pinchD=pdist()}});
+cv.addEventListener('pointermove',e=>{
+ const p=ptrs.get(e.pointerId);
+ if(!p){UI.hover=toWorld(e.clientX,e.clientY);return}
+ const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+ if(Math.hypot(p.x-p.sx,p.y-p.sy)>6)p.moved=true;
+ if(ptrs.size===1&&p.moved){cam.x-=dx/cam.z;cam.y-=dy/cam.z;clampCam()}
+ else if(ptrs.size===2){const nd=pdist(),a=[...ptrs.values()];if(pinchD>0)zoomAt((a[0].x+a[1].x)/2,(a[0].y+a[1].y)/2,nd/pinchD);pinchD=nd}});
+const up=e=>{const p=ptrs.get(e.pointerId);ptrs.delete(e.pointerId);
+ if(p&&!p.moved&&!gesture&&G&&$('start').style.display==='none')onClick(toWorld(e.clientX,e.clientY));
+ if(ptrs.size===0)gesture=false};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,e.deltaY<0?1.2:1/1.2)},{passive:false});
+addEventListener('keydown',e=>{if(!G||$('start').style.display!=='none')return;
+ if(e.key===' '){e.preventDefault();G.paused=!G.paused;buildTop()}
+ else if(e.key==='Escape'){UI.draft=null;setTool('select')}
+ else if(e.key==='+'||e.key==='=')zoomAt(innerWidth/2,innerHeight/2,1.3);
+ else if(e.key==='-')zoomAt(innerWidth/2,innerHeight/2,1/1.3)});
+
+function onClick(p){
+ const t=UI.tool,z=cam.z;
+ if(t==='select'){
+  for(const v of G.vehicles)if(Math.hypot(v.x-p.x,v.y-p.y)<10/z){UI.sel={kind:'route',id:v.r};UI.tab='info';return renderPanel(true)}
+  const s=nearestStop(p.x,p.y,12/z);if(s){UI.sel={kind:'stop',id:s.id};UI.tab='info';return renderPanel(true)}
+  let bc=null,bd=1e9;for(const c of G.cities){const d=dist(c,p);if(d<(cityPx(c)+5)/z&&d<bd){bd=d;bc=c}}
+  if(bc){UI.sel={kind:'city',id:bc.id};UI.tab='info';return renderPanel(true)}
+  const o=ownerAt(p.x,p.y);UI.sel=o>=0?{kind:'country',id:o}:null;UI.tab='info';renderPanel(true)}
+ else if(TYPES[t])buildStop(t,p.x,p.y);
+ else if(t==='route')routeClick(p.x,p.y);
+ else if(t==='city')foundCity(p.x,p.y);
+ else if(t==='country')foundCountry(p.x,p.y)}
+
+/* ====================== ОТРИСОВКА ====================== */
+function drawTerrain(){
+ const z=cam.z,c=tctx;
+ c.setTransform(1,0,0,1,0,0);c.fillStyle='#14385c';c.fillRect(0,0,TCV.width,TCV.height);
+ c.setTransform(dpr*z,0,0,dpr*z,-cam.x*z*dpr,-cam.y*z*dpr);
+ c.fillStyle='#2a6aa3';c.fillRect(0,0,W,H);
+ const vx0=cam.x,vy0=cam.y,vx1=cam.x+innerWidth/z,vy1=cam.y+innerHeight/z,lo=z<.5;
+ const vis=w=>!(w.bb[2]<vx0||w.bb[0]>vx1||w.bb[3]<vy0||w.bb[1]>vy1);
+ WORLD.list.forEach((w,i)=>{if(!vis(w))return;const k=G.countries[i];c.fillStyle=k.player?k.colorP:k.color;c.fill(lo?w.pathLo:w.path,'evenodd')});
+ // новые (вырезанные) страны
+ for(const cr of G.carves){if(cr.x+cr.r<vx0||cr.x-cr.r>vx1||cr.y+cr.r<vy0||cr.y-cr.r>vy1)continue;const k=G.countries[cr.id];
+  c.save();const cp=new Path2D();cr.hosts.forEach(h=>cp.addPath(WORLD.list[h].path));c.clip(cp,'evenodd');
+  c.fillStyle=k.player?k.colorP:k.color;c.beginPath();c.arc(cr.x,cr.y,cr.r,0,6.283);c.fill();
+  c.strokeStyle='rgba(20,30,45,.8)';c.lineWidth=1.4/z;c.stroke();c.restore()}
+ c.strokeStyle='rgba(20,30,45,.7)';c.lineWidth=Math.max(.25,.9/z);c.lineJoin='round';
+ WORLD.list.forEach(w=>{if(vis(w))c.stroke(lo?w.pathLo:w.path)});
+ // названия стран
+ c.textAlign='center';c.textBaseline='middle';
+ G.countries.forEach(k=>{if(k.fs*z<7.5)return;if(k.lx<vx0-100||k.lx>vx1+100||k.ly<vy0-60||k.ly>vy1+60)return;
+  c.font=`600 ${k.fs}px system-ui,sans-serif`;c.lineWidth=k.fs*.12;c.strokeStyle='rgba(255,255,255,.55)';c.fillStyle='rgba(20,30,45,.78)';
+  c.strokeText(k.name,k.lx,k.ly);c.fillText(k.name,k.lx,k.ly)})}
+
+function render(){
+ ctx.setTransform(1,0,0,1,0,0);
+ if(!G||!WORLD){ctx.fillStyle='#0b1a2b';ctx.fillRect(0,0,cv.width,cv.height);return}
+ const z=cam.z,key=[cam.x.toFixed(2),cam.y.toFixed(2),z.toFixed(4),G.tver,dpr,cv.width,G.playerK.length].join('|');
+ if(key!==terrKey){terrKey=key;drawTerrain()}
+ ctx.drawImage(TCV,0,0);
+ ctx.setTransform(dpr*z,0,0,dpr*z,-cam.x*z*dpr,-cam.y*z*dpr);
+ const selR=UI.sel&&UI.sel.kind==='route'?UI.sel.id:-1;
+ const tracePts=(pts,first)=>{pts.forEach((p,i)=>{if(i===0&&first)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1])})};
+ const dash=type=>type==='air'?[8/z,6/z]:type==='sea'?[3/z,5/z]:[];
+ G.routes.forEach(r=>{ctx.strokeStyle=G.companies[r.co].color;ctx.lineWidth=(r.id===selR?4:2.2)/z;ctx.setLineDash(dash(r.type));ctx.beginPath();
+  routeSegs(r.stops).forEach(([a,b])=>{const pts=legPts(r.type,a,b);ctx.moveTo(pts[0][0],pts[0][1]);tracePts(pts,false)});ctx.stroke();ctx.setLineDash([])});
+ if(UI.draft){const d=UI.draft;ctx.strokeStyle='#fff';ctx.lineWidth=3/z;ctx.setLineDash([6/z,4/z]);ctx.beginPath();
+  routeSegs(d.stops).forEach(([a,b])=>{const l=G.links[lkey(d.type,a,b)]||d.links[lkey(d.type,a,b)];if(!l)return;const pts=a<b?l.pts:l.pts.slice().reverse();ctx.moveTo(pts[0][0],pts[0][1]);tracePts(pts,false)});ctx.stroke();ctx.setLineDash([]);
+  if(UI.hover&&d.stops.length){const l=S[d.stops[d.stops.length-1]];ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.5/z;ctx.beginPath();ctx.moveTo(l.x,l.y);ctx.lineTo(UI.hover.x,UI.hover.y);ctx.stroke()}}
+ ctx.textAlign='center';ctx.textBaseline='middle';
+ const showRad=!!TYPES[UI.tool];
+ const x0=cam.x-40,x1=cam.x+innerWidth/z+40,y0=cam.y-40,y1=cam.y+innerHeight/z+40;
+ G.cities.forEach(c=>{if(c.x<x0||c.x>x1||c.y<y0||c.y>y1)return;
+  const k=G.countries[c.country],rad=cityPx(c)/z;
+  if(showRad&&z>.6){ctx.strokeStyle='rgba(255,255,255,.6)';ctx.lineWidth=1/z;ctx.setLineDash([4/z,4/z]);ctx.beginPath();ctx.arc(c.x,c.y,cityRad(c),0,6.283);ctx.stroke();ctx.setLineDash([])}
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(c.x,c.y,rad+1.2/z,0,6.283);ctx.fill();
+  ctx.fillStyle=k.dot;ctx.beginPath();ctx.arc(c.x,c.y,rad,0,6.283);ctx.fill();
+  if(UI.sel&&UI.sel.kind==='city'&&UI.sel.id===c.id){ctx.strokeStyle='#fff';ctx.lineWidth=2/z;ctx.beginPath();ctx.arc(c.x,c.y,rad+5/z,0,6.283);ctx.stroke()}
+  if(c.pop*z*z>450000){ctx.font=`bold ${11/z}px system-ui,sans-serif`;ctx.lineWidth=3/z;ctx.strokeStyle='rgba(0,0,0,.75)';ctx.fillStyle='#fff';
+   const tx=c.name+(z>1.2?' · '+(c.pop>=1e6?(c.pop/1e6).toFixed(1)+'M':Math.round(c.pop/1000)+'k'):'');ctx.strokeText(tx,c.x,c.y-rad-8/z);ctx.fillText(tx,c.x,c.y-rad-8/z)}});
+ G.stops.forEach(s=>{if(s.x<x0||s.x>x1||s.y<y0||s.y>y1)return;const sz=9/z;
+  ctx.fillStyle=G.companies[s.co].color;ctx.strokeStyle='#fff';ctx.lineWidth=1.5/z;ctx.fillRect(s.x-sz/2,s.y-sz/2,sz,sz);ctx.strokeRect(s.x-sz/2,s.y-sz/2,sz,sz);
+  if(UI.sel&&UI.sel.kind==='stop'&&UI.sel.id===s.id){ctx.beginPath();ctx.arc(s.x,s.y,sz*1.1,0,6.283);ctx.stroke()}
+  if(z>1.5){ctx.font=`${11/z}px serif`;ctx.fillStyle='#fff';ctx.fillText(TYPES[s.type].sic,s.x,s.y-10/z);
+   if(s.waiting>=1){ctx.font=`${9/z}px system-ui`;ctx.fillText(Math.floor(s.waiting),s.x,s.y+10/z)}}});
+ G.vehicles.forEach(v=>{if(v.x<x0||v.x>x1||v.y<y0||v.y>y1)return;
+  ctx.fillStyle=G.companies[v.co].color;ctx.strokeStyle='#fff';ctx.lineWidth=1/z;ctx.beginPath();ctx.arc(v.x,v.y,(z>.7?7:4)/z,0,6.283);ctx.fill();ctx.stroke();
+  if(z>.7){ctx.font=`${11/z}px serif`;ctx.fillStyle='#fff';ctx.fillText(TYPES[v.type].ic,v.x,v.y+.5/z)}})}
+
+/* ====================== ИНТЕРФЕЙС ====================== */
+const TOOLS=[['select','🖐','Выбор: нажмите на город, остановку, транспорт или страну'],
+ ['bus','🚏',null],['train','🚉',null],['air','🛫',null],['sea','⚓',null],
+ ['route','🛣','Маршрут: по очереди нажимайте на свои остановки одного типа'],
+ ['city','🏙','Новый город (15 000 из казны вашей страны) — на её территории'],
+ ['country','🏴','Новая страна (40 000 из казны) — свободный участок суши радиусом 45, без городов']];
+function buildTools(){$('tools').innerHTML=TOOLS.map(t=>`<button data-t="${t[0]}" onclick="setTool('${t[0]}')">${t[1]}</button>`).join('');updateTools()}
+function updateTools(){
+ document.querySelectorAll('#tools button').forEach(b=>b.classList.toggle('on',b.dataset.t===UI.tool));
+ const t=TOOLS.find(x=>x[0]===UI.tool);let tip=t[2];
+ if(TYPES[UI.tool]){const T=TYPES[UI.tool];tip=`${T.sic} ${T.stop} — ${money(T.sc)}. ${UI.tool==='sea'?'Только на берегу.':'Стройте рядом с городом, чтобы получать пассажиров.'}`}
+ $('tip').textContent=tip}
+function setTool(t){UI.tool=t;if(t!=='route')UI.draft=null;updateTools();renderPanel(true)}
+function setSpeed(s){G.speed=s||1;G.paused=s===0;buildTop()}
+function dateStr(){const y=2026+Math.floor(G.day/365),doy=G.day%365,m=Math.min(11,Math.floor(doy/30.42)),d=Math.floor(doy-m*30.42)+1;return d+' '+MON[m]+' '+y}
+function buildTop(){
+ if(!G)return;
+ const sb=(s,l)=>`<button class="${(G.paused?0:G.speed)===s?'on':''}" onclick="setSpeed(${s})">${l}</button>`;
+ $('top').innerHTML=`<span id="date">🗓 ${dateStr()}</span>${sb(0,'⏸')}${sb(1,'1×')}${sb(2,'2×')}${sb(5,'5×')}
+ <select onchange="setActiveCo(this.value)">${G.companies.map(c=>`<option value="${c.id}" ${c.id===G.active.co?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
+ <b id="mon">${money(activeCo().money)}</b>
+ <span class="muted" id="kin">🏛 ${esc(activeK().name)}: ${money(activeK().treasury)}</span><span class="sp"></span>
+ <button onclick="fitWorld()">🌍</button><button onclick="zoomAt(innerWidth/2,innerHeight/2,1.4)">＋</button><button onclick="zoomAt(innerWidth/2,innerHeight/2,1/1.4)">－</button>
+ <button onclick="saveGame()">💾</button><button onclick="UI.panelOpen=!UI.panelOpen;$('panel').classList.toggle('hid',!UI.panelOpen)">☰</button>`}
+function updateTopLive(){
+ if(!G||!$('date'))return;$('date').textContent='🗓 '+dateStr();
+ $('mon').textContent=money(activeCo().money);$('mon').style.color=activeCo().money<0?'#ff6b6b':'#fff';
+ $('kin').textContent='🏛 '+activeK().name+': '+money(activeK().treasury)}
+
+let lastHTML='';
+function renderPanel(force){
+ if(!G)return;
+ if(!force&&document.activeElement&&document.activeElement.tagName==='INPUT')return;
+ const tabs=[['info','Инфо'],['co','Компании'],['rt','Маршруты'],['ct','Страны']];
+ const body=UI.tab==='info'?tabInfo():UI.tab==='co'?tabCo():UI.tab==='rt'?tabRt():tabCt();
+ const h=`<div class="tabs">${tabs.map(t=>`<button class="${UI.tab===t[0]?'on':''}" onclick="UI.tab='${t[0]}';renderPanel(true)">${t[1]}</button>`).join('')}</div>`+body;
+ if(h!==lastHTML){$('panel').innerHTML=h;lastHTML=h}}
+const bar=v=>`<div class="pb"><i style="width:${Math.round(clamp(v,0,1)*100)}%"></i></div>`;
+const fmtPop=n=>n>=1e6?(n/1e6).toFixed(1)+' млн':Math.round(n/1000)+' тыс.';
+const stopLabel=id=>S[id]?S[id].name:'?';
+function tabInfo(){
+ if(UI.draft)return draftHTML();
+ const s=UI.sel;
+ if(s&&s.kind==='city'&&C[s.id])return cityHTML(C[s.id]);
+ if(s&&s.kind==='stop'&&S[s.id])return stopHTML(S[s.id]);
+ if(s&&s.kind==='route'&&R[s.id])return routeHTML(R[s.id]);
+ if(s&&s.kind==='country'&&G.countries[s.id])return countryHTML(G.countries[s.id]);
+ return `<h3>Как играть</h3><div class="muted">1. Приблизьте карту и постройте остановки (🚏🚉🛫⚓) рядом с городами.<br>2. Инструментом 🛣 нажмите на остановки по порядку и создайте маршрут. Автобусы и поезда ищут путь по суше, корабли — по морю, самолёты летают напрямую.<br>3. Транспорт возит пассажиров и приносит доход.<br>4. «Страны»: налоги и развитие городов вашей страны. 🏙 — новый город, 🏴 — новая страна.<br><br>Нажмите на любую страну или город, чтобы узнать о нём. Карту двигайте пальцем/мышью, масштаб — щипок или колесо, 🌍 — весь мир.</div>`}
+function draftHTML(){
+ const d=UI.draft,T=TYPES[d.type],c=draftCost(d);
+ return `<h3>${T.ic} Новый маршрут</h3>
+ ${d.stops.map((id,i)=>`<div class="li">${i+1}. ${esc(stopLabel(id))}</div>`).join('')}
+ <div class="muted">${d.stops.length>2?'Маршрут замкнутый (последняя остановка соединяется с первой)':'Добавьте минимум 2 остановки'}</div>
+ <div class="row"><span>Инфраструктура</span><b>${money(c.infra)}</b></div>
+ <div class="row"><span>Транспорт × <button onclick="draftVeh(-1)">−</button> ${d.veh} <button onclick="draftVeh(1)">+</button></span><b>${money(c.veh)}</b></div>
+ <div class="row"><span>Итого</span><b>${money(c.total)}</b></div>
+ <div class="btns"><button class="on" ${d.stops.length<2?'disabled':''} onclick="createRoute()">Создать маршрут</button><button onclick="cancelDraft()">Отмена</button></div>`}
+function cityHTML(c){
+ const k=G.countries[c.country],mine=k.player;
+ const inv=(kind,l,cost)=>`<button ${mine&&k.treasury>=cost?'':'disabled'} onclick="invest(${c.id},'${kind}')">${l} ${money(cost)}</button>`;
+ return `<h3>🏙 ${esc(c.name)}</h3>
+ <div class="row"><span>Страна</span><b><span class="dot" style="background:${k.dot}"></span>${esc(k.name)}</b></div>
+ <div class="row"><span>Население</span><b>${fmtPop(c.pop)}</b></div>
+ <div class="row"><span>Вместимость</span><b>${fmtPop(c.cap)}</b></div>${bar(c.pop/c.cap)}
+ <div class="row"><span>Довольство</span><b>${Math.round(c.happy*100)}%</b></div>${bar(c.happy)}
+ <div class="row"><span>Подключённых остановок</span><b>${c.served}</b></div>
+ <div class="row"><span>Парки / Предприятия</span><b>${c.parks} / ${c.ind}</b></div>
+ ${mine?`<div class="muted">Инвестиции из казны (${money(k.treasury)}):</div><div class="btns">${inv('house','🏘 Жильё',8000)}${inv('park','🌳 Парк',5000)}${inv('ind','🏭 Завод',12000)}</div>`:'<div class="muted">Город чужой страны — управлять им нельзя.</div>'}`}
+function countryHTML(k){
+ const cs=G.cities.filter(c=>c.country===k.id),pop=cs.reduce((a,c)=>a+c.pop,0);
+ return `<h3>🏳 ${esc(k.name)}</h3>
+ <div class="row"><span>Управление</span><b>${k.player?'вы':'ИИ'}</b></div>
+ <div class="row"><span>Городов в игре</span><b>${cs.length}</b></div>
+ <div class="row"><span>Население городов</span><b>${fmtPop(pop)}</b></div>
+ <div class="row"><span>Налог</span><b>${Math.round(k.tax*100)}%</b></div>
+ <div class="row"><span>Казна</span><b>${money(k.treasury)}</b></div>
+ ${k.player&&k.id!==G.active.k?`<div class="btns"><button onclick="setActiveK(${k.id})">Управлять этой страной</button></div>`:''}
+ ${cs.sort((a,b)=>b.pop-a.pop).slice(0,12).map(c=>`<div class="li" onclick="UI.sel={kind:'city',id:${c.id}};centerOn(${c.x},${c.y});renderPanel(true)">${esc(c.name)} <span class="muted">· ${fmtPop(c.pop)}</span></div>`).join('')}`}
+function stopHTML(s){
+ const T=TYPES[s.type],co=G.companies[s.co],rts=G.routes.filter(r=>r.stops.includes(s.id));
+ return `<h3>${T.sic} ${esc(s.name)}</h3>
+ <div class="row"><span>Компания</span><b><span class="dot" style="background:${co.color}"></span>${esc(co.name)}</b></div>
+ <div class="row"><span>Ожидают пассажиров</span><b>${Math.floor(s.waiting)}</b></div>
+ <div class="muted">Маршрутов: ${rts.length}</div>${rts.map(r=>`<div class="li" onclick="UI.sel={kind:'route',id:${r.id}};renderPanel(true)">${esc(r.name)}</div>`).join('')}
+ <div class="btns"><button onclick="demolish(${s.id})">Снести</button></div>`}
+function routeHTML(r){
+ const T=TYPES[r.type],co=G.companies[r.co],n=G.vehicles.filter(v=>v.r===r.id).length;
+ return `<h3>${T.ic} ${esc(r.name)}</h3>
+ <div class="row"><span>Компания</span><b><span class="dot" style="background:${co.color}"></span>${esc(co.name)}</b></div>
+ <div class="row"><span>Транспорта</span><b>${n}</b></div>
+ <div class="row"><span>Прибыль всего</span><b style="color:${r.profit>=0?'#7ddc9a':'#ff6b6b'}">${money(r.profit)}</b></div>
+ ${r.stops.map((id,i)=>`<div class="li" onclick="UI.sel={kind:'stop',id:${id}};renderPanel(true)">${i+1}. ${esc(stopLabel(id))}</div>`).join('')}
+ <div class="btns"><button ${r.co===G.active.co?'':'disabled'} onclick="buyVehicle(${r.id})">+ ${T.n} ${money(T.vc)}</button><button onclick="sellRoute(${r.id})">Закрыть маршрут</button></div>`}
+function tabCo(){
+ return `<h3>Компании</h3>`+G.companies.map(c=>{
+  const rt=G.routes.filter(r=>r.co===c.id).length,vh=G.vehicles.filter(v=>v.co===c.id).length;
+  return `<div class="li" onclick="setActiveCo(${c.id})" style="${c.id===G.active.co?'outline:1px solid '+c.color:''}">
+  <div class="row"><b><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</b><b style="color:${c.money>=0?'#fff':'#ff6b6b'}">${money(c.money)}</b></div>
+  <div class="muted">Маршрутов: ${rt} · Транспорта: ${vh}</div>
+  <div class="muted">Прошлый месяц: +${money(c.lIn)} / −${money(c.lOut)}</div></div>`}).join('')+
+  `<div class="btns"><button onclick="createCompany()">+ Новая компания (30 000)</button></div>`}
+function tabRt(){
+ const co=activeCo(),rs=G.routes.filter(r=>r.co===co.id);
+ return `<h3>Маршруты: ${esc(co.name)}</h3>`+(rs.length?rs.map(r=>`<div class="li" onclick="UI.sel={kind:'route',id:${r.id}};UI.tab='info';renderPanel(true)"><div class="row"><span>${TYPES[r.type].ic} ${esc(r.name)}</span><b style="color:${r.profit>=0?'#7ddc9a':'#ff6b6b'}">${money(r.profit)}</b></div><div class="muted">${esc(stopLabel(r.stops[0]))} … ${esc(stopLabel(r.stops[r.stops.length-1]))}</div></div>`).join(''):'<div class="muted">Маршрутов пока нет.</div>')}
+function tabCt(){
+ const k=activeK();
+ let h=`<h3>Ваши страны</h3><div class="btns">${G.playerK.map(id=>`<button class="${id===k.id?'on':''}" onclick="setActiveK(${id})">${esc(G.countries[id].name)}</button>`).join('')}</div>`;
+ const cs=G.cities.filter(c=>c.country===k.id).sort((a,b)=>b.pop-a.pop),pop=cs.reduce((a,c)=>a+c.pop,0);
+ h+=`<div class="row"><span>Казна</span><b>${money(k.treasury)}</b></div>
+ <div class="row"><span>Доход в день</span><b>+${money(countryIncome(k))}</b></div>
+ <div class="row"><span>Население городов</span><b>${fmtPop(pop)}</b></div>
+ <div class="row"><span>Налог</span><b id="taxv">${Math.round(k.tax*100)}%</b></div>
+ <input type="range" min="0" max="45" value="${Math.round(k.tax*100)}" style="width:100%" oninput="setTax(this.value)">
+ <div class="muted">Высокие налоги снижают довольство и рост городов.</div>
+ <h3>Города</h3>`+cs.map(c=>`<div class="li" onclick="UI.sel={kind:'city',id:${c.id}};UI.tab='info';centerOn(${c.x},${c.y});renderPanel(true)"><div class="row"><span>${esc(c.name)}</span><span class="muted">${fmtPop(c.pop)} · ${Math.round(c.happy*100)}%</span></div></div>`).join('');
+ const top=G.countries.map(o=>({o,p:G.cities.reduce((a,c)=>a+(c.country===o.id?c.pop:0),0)})).sort((a,b)=>b.p-a.p).slice(0,10);
+ h+=`<h3>Крупнейшие страны</h3>`+top.map(t=>`<div class="li" onclick="UI.sel={kind:'country',id:${t.o.id}};UI.tab='info';centerOn(${t.o.lx},${t.o.ly});renderPanel(true)"><div class="row"><span><span class="dot" style="background:${t.o.dot}"></span>${esc(t.o.name)} ${t.o.player?'⭐':''}</span><span class="muted">${fmtPop(t.p)}</span></div></div>`).join('');
+ return h}
+
+/* ====================== СТАРТ ====================== */
+function loadError(){$('startcard').innerHTML=`<h1>🌍 Транспортная империя</h1><div class="muted">Не удалось загрузить карту мира. Нужен доступ в интернет к cdn.jsdelivr.net или файл <b>countries-50m.json</b> рядом с index.html (см. README).</div><div class="btns"><button class="on" onclick="boot()">Повторить</button></div>`}
+function startScreen(){
+ const has=!!localStorage.getItem(SAVE);
+ const order=WORLD.list.map((w,i)=>i).sort((a,b)=>WORLD.pop[b]-WORLD.pop[a]);
+ const alpha=WORLD.list.map((w,i)=>i).sort((a,b)=>WORLD.list[a].rus.localeCompare(WORLD.list[b].rus,'ru'));
+ $('startcard').innerHTML=`<h1>🌍 Транспортная империя</h1>
+ <div class="muted">Реальная карта мира. Стройте транспортные компании, прокладывайте маршруты, управляйте городами и странами.</div>
+ <label>Название компании</label><input type="text" id="coName" value="Моя компания" maxlength="24">
+ <label>Страна, которой вы будете управлять</label>
+ <select id="kSel">${alpha.filter(i=>WORLD.pop[i]>0).map(i=>`<option value="${i}" ${WORLD.list[i].en==='Russia'?'selected':''}>${esc(WORLD.list[i].rus)}</option>`).join('')}</select>
+ <div style="margin-top:6px">${order.slice(0,8).map(i=>`<button class="kc" onclick="$('kSel').value=${i}">${esc(WORLD.list[i].rus)}</button>`).join('')}</div>
+ <div class="btns" style="margin-top:12px"><button class="on" onclick="chooseCountry(+$('kSel').value)">Новая игра</button>${has?'<button onclick="continueGame()">Продолжить</button>':''}</div>`}
+function chooseCountry(id){
+ const nm=($('coName').value||'Моя компания').slice(0,24);
+ buildGame();G.countries[id].player=true;G.playerK=[id];G.active.k=id;newCompany(nm);G.active.co=0;
+ beginGame();const cap=G.cities.filter(c=>c.country===id).sort((a,b)=>b.pop-a.pop)[0];cam.z=1.6;centerOn(cap?cap.x:G.countries[id].lx,cap?cap.y:G.countries[id].ly)}
+function continueGame(){if(loadGame()){beginGame();const k=activeK();cam.z=1.2;centerOn(k.lx,k.ly)}else toast('Сохранение не найдено')}
+function beginGame(){
+ $('start').style.display='none';['top','tools','panel'].forEach(i=>$(i).style.display='');$('panel').classList.toggle('hid',!UI.panelOpen);
+ buildTools();buildTop();renderPanel(true);resize();terrKey='';
+ setTimeout(()=>toast('Приблизьте карту и постройте остановки 🚏 в двух городах'),500)}
+
+/* ====================== ЦИКЛ ====================== */
+let last=performance.now(),topT=0;
+function frame(t){
+ const rdt=Math.min(.1,(t-last)/1000);last=t;
+ if(G&&WORLD&&$('start').style.display==='none'){
+  if(!G.paused){const sim=rdt*G.speed,steps=Math.max(1,Math.ceil(sim/.05));
+   for(let i=0;i<steps;i++){const dt=sim/steps;G.vehicles.forEach(v=>stepVeh(v,dt));G.dayAcc+=dt/DAY;while(G.dayAcc>=1){G.dayAcc-=1;dayTick()}}}
+  topT+=rdt;if(topT>.4){topT=0;updateTopLive();renderPanel(false)}
+ }
+ render();requestAnimationFrame(frame)}
+async function boot(){
+ $('startcard').innerHTML='<h1>🌍 Транспортная империя</h1><div class="muted">Загрузка карты мира…</div>';
+ try{const topo=await fetchWorld();await new Promise(r=>setTimeout(r,30));initWorld(topo);startScreen();fitWorld()}
+ catch(e){console.error(e);loadError()}}
+resize();fitWorld();boot();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
